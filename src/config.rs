@@ -1,4 +1,5 @@
-use clap::Parser;
+use crate::proxy::resolve_proxy_config;
+use clap::{Parser, ValueEnum};
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
 /// Matches JavaScript `encodeURIComponent` unescaped characters: A-Z a-z 0-9 - _ . ! ~ * ' ( )
@@ -17,13 +18,37 @@ pub fn encode_uri_component(input: &str) -> String {
     utf8_percent_encode(input, JS_ENCODE_URI_COMPONENT_SET).to_string()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum TransportMode {
+    /// Newline-delimited JSON-RPC over stdin/stdout
+    Stdio,
+    /// Streamable HTTP server (/mcp + /health)
+    Http,
+}
+
 #[derive(Debug, Clone, Parser)]
 #[command(
     name = "lumen-notes-mcp",
     version,
-    about = "Pure Rust stdio MCP server for Lumen notes vaults backed by GitHub"
+    about = "Pure Rust MCP server (stdio + Streamable HTTP) for Lumen notes vaults backed by GitHub"
 )]
 pub struct Cli {
+    /// Transport mode: stdio (default) or http (Streamable HTTP)
+    #[arg(long, env = "MCP_TRANSPORT", value_enum, default_value_t = TransportMode::Stdio)]
+    pub transport: TransportMode,
+
+    /// Bind host for Streamable HTTP mode
+    #[arg(long, env = "MCP_HOST", default_value = "127.0.0.1")]
+    pub host: String,
+
+    /// Bind port for Streamable HTTP mode
+    #[arg(long, env = "MCP_PORT", default_value_t = 3000)]
+    pub port: u16,
+
+    /// Optional API key protecting POST /mcp in HTTP mode (Bearer token or X-API-Key)
+    #[arg(long, env = "MCP_API_KEY")]
+    pub api_key: Option<String>,
+
     /// GitHub Personal Access Token or installation token with repo contents read/write
     #[arg(long, env = "GITHUB_TOKEN")]
     pub github_token: String,
@@ -48,9 +73,13 @@ pub struct Cli {
     #[arg(long, env = "CACHE_TTL_SECONDS", default_value_t = 30)]
     pub cache_ttl_seconds: u64,
 
-    /// Optional explicit upstream proxy URL applied to outbound GitHub API requests
-    #[arg(long, env = "UPSTREAM_PROXY_URL")]
-    pub upstream_proxy_url: Option<String>,
+    /// Optional explicit outbound proxy URL (HTTP/HTTPS/SOCKS5). Overrides MCP_PROXY, UPSTREAM_PROXY_URL, HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, SOCKS_PROXY
+    #[arg(long, alias = "upstream-proxy-url")]
+    pub proxy: Option<String>,
+
+    /// Optional comma-separated list of hosts/CIDRs bypassing proxy. Overrides NO_PROXY / no_proxy
+    #[arg(long)]
+    pub no_proxy: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -63,10 +92,19 @@ pub struct VaultConfig {
     pub lumen_url: Option<String>,
     pub cache_ttl_ms: u64,
     pub upstream_proxy_url: Option<String>,
+    pub no_proxy: Option<String>,
 }
 
 impl VaultConfig {
-    pub fn from_cli(cli: &Cli) -> Result<Self, String> {
+    pub fn from_cli(cli: &Cli) -> Result<(Self, Vec<String>), String> {
+        let env_vars: Vec<(String, String)> = std::env::vars().collect();
+        Self::from_cli_with_env(cli, &env_vars)
+    }
+
+    pub fn from_cli_with_env(
+        cli: &Cli,
+        env_vars: &[(String, String)],
+    ) -> Result<(Self, Vec<String>), String> {
         let token = cli.github_token.trim().to_string();
         if token.is_empty() {
             return Err("Missing GitHub token. Provide --github-token or GITHUB_TOKEN.".to_string());
@@ -88,23 +126,26 @@ impl VaultConfig {
             .to_string();
         let lumen_url = normalize_lumen_url(cli.lumen_url.as_deref());
         let cache_ttl_ms = cli.cache_ttl_seconds.saturating_mul(1000);
-        let upstream_proxy_url = cli
-            .upstream_proxy_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToString::to_string);
+        let proxy_res = resolve_proxy_config(
+            cli.proxy.as_deref(),
+            cli.no_proxy.as_deref(),
+            env_vars,
+        );
 
-        Ok(Self {
-            github_token: token,
-            owner,
-            repo,
-            branch,
-            path_prefix,
-            lumen_url,
-            cache_ttl_ms,
-            upstream_proxy_url,
-        })
+        Ok((
+            Self {
+                github_token: token,
+                owner,
+                repo,
+                branch,
+                path_prefix,
+                lumen_url,
+                cache_ttl_ms,
+                upstream_proxy_url: proxy_res.proxy_url,
+                no_proxy: proxy_res.no_proxy,
+            },
+            proxy_res.warnings,
+        ))
     }
 }
 
