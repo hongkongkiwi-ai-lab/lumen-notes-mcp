@@ -1,0 +1,27 @@
+[package]
+name = "lumen-notes-mcp"
+version = "0.1.0"
+edition = "2021"
+description = "Pure Rust stdio Model Context Protocol (MCP) server for Lumen notes vaults backed by GitHub."
+license = "MIT"
+
+[[bin]]
+name = "lumen-notes-mcp"
+path = "src/main.rs"
+
+[dependencies]
+async-trait = "0.1"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+futures = "0.3"
+percent-encoding = "2"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
