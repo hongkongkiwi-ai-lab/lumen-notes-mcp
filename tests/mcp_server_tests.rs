@@ -31,6 +31,7 @@ fn make_test_server() -> (LumenMcpServer<InMemoryVaultClient>, Arc<InMemoryVault
         lumen_url: Some("https://notes.example.com".to_string()),
         cache_ttl_ms: 0,
         upstream_proxy_url: None,
+        no_proxy: None,
     };
 
     let vault = Arc::new(InMemoryVaultClient::new(config, files));

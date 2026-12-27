@@ -1,4 +1,5 @@
 use crate::config::{encode_uri_component, VaultConfig};
+use crate::proxy::apply_proxy_to_client_builder;
 use crate::lumen::markdown::{attach_backlinks, parse_note};
 use crate::lumen::note_id::{
     file_path_to_note_id, note_id_to_file_path, validate_attachment_path,
@@ -14,7 +15,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use futures::stream::{self, StreamExt};
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
-use reqwest::{Method, Proxy, StatusCode};
+use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -145,13 +146,11 @@ impl GitHubVaultClient {
         );
         headers.insert(USER_AGENT, HeaderValue::from_static("lumen-notes-mcp/0.1.0"));
 
-        let mut builder = reqwest::Client::builder().default_headers(headers);
-
-        if let Some(proxy_url) = &config.upstream_proxy_url {
-            let proxy = Proxy::all(proxy_url)
-                .map_err(|e| format!("Invalid upstream proxy URL \"{proxy_url}\": {e}"))?;
-            builder = builder.proxy(proxy);
-        }
+        let builder = apply_proxy_to_client_builder(
+            reqwest::Client::builder().default_headers(headers),
+            config.upstream_proxy_url.as_deref(),
+            config.no_proxy.as_deref(),
+        )?;
 
         let client = builder
             .build()
